@@ -458,12 +458,16 @@
   const authForm = $('authForm');
   const authName = $('authName');
   const authPass = $('authPass');
+  const authPass2 = $('authPass2');
+  const authPass2Plate = $('authPass2Plate');
   const authTitle = $('authTitle');
-  const authHint = $('authHint');
+  const authIntro = $('authIntro');
+  const authRules = $('authRules');
   const authError = $('authError');
   const authSubmit = $('authSubmit');
-  const authSwitch = $('authSwitch');
+  const authTabs = { login: $('authTabLogin'), register: $('authTabRegister') };
   let authMode = 'login';
+  const NAME_OK = /^[A-Za-z0-9_]{3,14}$/;
 
   function refreshPlayEnabled() {
     playBtn.disabled = !(assetsReady && account.loggedIn);
@@ -477,7 +481,7 @@
       authBar.logout.hidden = false;
       nicknameInput.value = account.nickname;
       nicknameInput.readOnly = true;
-      $('accountNote').textContent = `Nome utente: ${account.nickname} · non modificabile`;
+      $('accountNote').textContent = `Sei entrato come ${account.nickname}`;
     } else {
       authBar.user.hidden = true;
       authBar.open.hidden = false;
@@ -505,24 +509,60 @@
     refreshEquipUI();
   }
 
-  /* Finestra di accesso / registrazione */
+  /* Controlli in tempo reale: ogni regola mostra ✓ oppure ✗ mentre si scrive */
+  function registerRules() {
+    const name = authName.value.trim();
+    const pass = authPass.value;
+    return [
+      { ok: NAME_OK.test(name), text: 'Nome utente: 3–14 caratteri, solo lettere, numeri o _' },
+      { ok: pass.length >= 6 && pass.length <= 72, text: 'Password: da 6 a 72 caratteri' },
+      { ok: pass.length > 0 && pass === authPass2.value, text: 'Le due password coincidono' },
+    ];
+  }
+
+  function refreshAuthForm() {
+    const reg = authMode === 'register';
+    let canSubmit;
+    if (reg) {
+      const rules = registerRules();
+      authRules.textContent = '';
+      rules.forEach((r) => {
+        const li = document.createElement('li');
+        li.textContent = `${r.ok ? '✓' : '✗'} ${r.text}`;
+        li.className = r.ok ? 'ok' : 'todo';
+        authRules.append(li);
+      });
+      canSubmit = rules.every((r) => r.ok);
+    } else {
+      canSubmit = authName.value.trim().length > 0 && authPass.value.length > 0;
+    }
+    authSubmit.disabled = !canSubmit;
+  }
+
   function setAuthMode(mode) {
     authMode = mode;
     const reg = mode === 'register';
-    authTitle.textContent = reg ? 'Registrati' : 'Accedi';
-    authSubmit.textContent = reg ? 'Crea account' : 'Accedi';
-    authSwitch.textContent = reg ? 'Hai già un account? Accedi' : 'Non hai un account? Registrati';
-    authHint.textContent = reg
-      ? 'Nome utente 3–14 caratteri (lettere, numeri, _): unico e non modificabile. Password 6–72 caratteri.'
-      : '';
+    authTabs.login.setAttribute('aria-selected', String(!reg));
+    authTabs.register.setAttribute('aria-selected', String(reg));
+    authTabs.login.classList.toggle('active', !reg);
+    authTabs.register.classList.toggle('active', reg);
+    authTitle.textContent = reg ? 'Crea il tuo account' : 'Entra nel gioco';
+    authIntro.textContent = reg
+      ? 'Il nome utente è il tuo nome nel gioco: scegli quello che vuoi, sarà unico e non si potrà cambiare. La password serve per rientrare.'
+      : 'Inserisci nome utente e password del tuo account.';
+    authSubmit.textContent = reg ? 'Registrati e gioca' : 'Accedi';
     authPass.autocomplete = reg ? 'new-password' : 'current-password';
+    authPass2Plate.hidden = !reg;
+    authRules.hidden = !reg;
     authError.textContent = '';
+    refreshAuthForm();
   }
 
   function openAuth(mode) {
-    setAuthMode(mode);
     authName.value = '';
     authPass.value = '';
+    authPass2.value = '';
+    setAuthMode(mode);
     authModal.hidden = false;
     authName.focus();
   }
@@ -530,17 +570,26 @@
   function closeAuth() {
     authModal.hidden = true;
     authPass.value = '';
+    authPass2.value = '';
   }
 
   authBar.open.addEventListener('click', () => openAuth('login'));
   $('authClose').addEventListener('click', closeAuth);
-  authSwitch.addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
+  authTabs.login.addEventListener('click', () => setAuthMode('login'));
+  authTabs.register.addEventListener('click', () => setAuthMode('register'));
   authModal.addEventListener('click', (e) => { if (e.target === authModal) closeAuth(); });
+  [authName, authPass, authPass2].forEach((el) => el.addEventListener('input', refreshAuthForm));
+
+  const AUTH_ERRORS = {
+    'Nome utente o password errati': 'Nome utente o password sbagliati: controlla e riprova.',
+  };
 
   authForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     authError.textContent = '';
+    if (authSubmit.disabled) return;
     authSubmit.disabled = true;
+    authSubmit.textContent = 'Attendi…';
     try {
       const r = await fetch(authMode === 'register' ? '/api/register' : '/api/login', {
         method: 'POST',
@@ -550,7 +599,7 @@
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) {
-        authError.textContent = j.error || 'Operazione non riuscita.';
+        authError.textContent = AUTH_ERRORS[j.error] || j.error || 'Operazione non riuscita, riprova.';
         return;
       }
       closeAuth();
@@ -559,9 +608,10 @@
       socket.disconnect();
       socket.connect();
     } catch {
-      authError.textContent = 'Impossibile contattare il server.';
+      authError.textContent = 'Impossibile contattare il server. Controlla la connessione.';
     } finally {
-      authSubmit.disabled = false;
+      authSubmit.textContent = authMode === 'register' ? 'Registrati e gioca' : 'Accedi';
+      refreshAuthForm();
     }
   });
 
@@ -700,7 +750,103 @@
     resetTimerEl.hidden = false;
     resetTimerEl.textContent = `CROLLO TRA ${mm}:${ss}`;
   }
-  setInterval(renderResetTimer, 250);
+  setInterval(() => { renderResetTimer(); renderPartyBoard(); renderLobbyPanel(); }, 250);
+
+  /* Power-up e traguardo della corsa, disegnati nel mondo */
+  const POWER_COLOR = { shield: '#73d2de', bounce: '#ff7ab6', quake: '#ffd60a' };
+  const POWER_ICON = { shield: 'S', bounce: 'B', quake: 'Q' };
+  const POWER_LABEL = { shield: 'SCUDO', bounce: 'RIMBALZO', quake: 'ONDA D\'URTO' };
+
+  function drawWorldExtras(now) {
+    for (const [r, type, x, y] of pickups) {
+      const bob = Math.sin(now / 300 + r) * 3;
+      ctx.save();
+      ctx.translate(x + 10, y + 10 + bob);
+      ctx.fillStyle = POWER_COLOR[type];
+      ctx.beginPath();
+      ctx.arc(0, 0, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#000';
+      ctx.stroke();
+      ctx.fillStyle = '#000';
+      ctx.font = `8px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(POWER_ICON[type], 0, 1);
+      ctx.restore();
+    }
+    if (raceState) {
+      const pulse = 0.6 + 0.4 * Math.sin(now / 180);
+      ctx.save();
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = '#ffd60a';
+      ctx.fillRect(raceState.x, raceState.y - 8, raceState.w, 8);
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(raceState.x, raceState.y - 8, raceState.w, 8);
+      ctx.restore();
+      ctx.save();
+      ctx.font = `8px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fff';
+      ctx.fillText('TRAGUARDO', raceState.x + raceState.w / 2, raceState.y - 22);
+      ctx.restore();
+    }
+  }
+
+  function renderPartyBoard() {
+    const el = $('partyBoard');
+    const mine = powerState.get(myId);
+    const lines = [];
+    if (raceState) lines.push(`CORSA: ${Math.ceil(raceState.endIn / 1000)} s`);
+    if (boardState.length) {
+      lines.push('CLASSIFICA PARTY');
+      boardState.forEach(([name, pts], i) => lines.push(`${i + 1}. ${name}  ${pts}`));
+    }
+    if (mine) lines.push(`${POWER_LABEL[mine.type]}  ${Math.ceil(mine.left / 20)} s`);
+    if (!lines.length) { el.hidden = true; return; }
+    el.hidden = false;
+    el.textContent = lines.join('\n');
+  }
+
+  socket.on('round', (ev) => {
+    if (ev.type === 'start') {
+      window.ClimbAudio.sfx('milestone');
+      showBanner(`VIA! ${MODE_LABEL[ev.mode]}`, 2500);
+    } else if (ev.type === 'out') {
+      window.ClimbAudio.sfx('hit');
+      showBanner(`${ev.name} è eliminato!`, 2200);
+    } else if (ev.type === 'end') {
+      if (ev.winner) {
+        window.ClimbAudio.sfx('record');
+        showBanner(`${ev.winner} vince la partita!`, 3500);
+      } else {
+        showBanner('Partita finita senza vincitore', 2500);
+      }
+    }
+  });
+
+  socket.on('race', (ev) => {
+    if (ev.type === 'start') {
+      window.ClimbAudio.sfx('milestone');
+      showBanner('CORSA! Primo sul traguardo dorato: 3 punti', 3500);
+    } else if (ev.type === 'end') {
+      if (ev.winner) {
+        window.ClimbAudio.sfx('record');
+        showBanner(`${ev.winner} vince la corsa! +3`, 3000);
+      } else {
+        showBanner('Nessuno ha raggiunto il traguardo', 2200);
+      }
+    }
+  });
+
+  socket.on('reward', (r) => {
+    if (r.kind === 'power') {
+      window.ClimbAudio.sfx('unlock');
+      showBanner(`POTERE: ${POWER_LABEL[r.type]}!`, 1800);
+    }
+  });
 
   /* Crollo periodico: avviso, poi scossa, flash e polvere */
   socket.on('resetSoon', () => {
@@ -728,6 +874,8 @@
 
   socket.on('joined', (data) => {
     myId = data.id;
+    lobbyState = data.lobby || null;
+    myIsHost = !!data.isHost;
     window.ClimbAudio.music('game');
     if (data.stats) Object.assign(stats, data.stats);
     gen = new S.LevelGen(data.seed);
@@ -762,9 +910,27 @@
     for (const r of list) roster.set(r.id, r);
   });
 
+  // Stato condiviso dei power-up, delle raccolte visibili, della corsa e della classifica party
+  let pickups = [];
+  let raceState = null;
+  let boardState = [];
+  let powerState = new Map();
+  let lobbyState = null;      // regole della lobby in cui sei (null = partita pubblica)
+  let myIsHost = false;
+  let roomStatus = 'public';  // 'public' | 'lobby' | 'playing'
+  let roundState = null;      // round in corso: { mode, endIn, sc }
+  const MODE_LABEL = { hill: 'Re della collina', last: 'Ultimo in piedi' };
+
   socket.on('state', (snap) => {
     const sample = Date.now() - snap.t;
     clockOffset = clockOffset === null ? sample : clockOffset + (sample - clockOffset) * 0.05;
+    pickups = snap.pu || [];
+    raceState = snap.race || null;
+    boardState = snap.pt || [];
+    roomStatus = snap.st || 'public';
+    lobbyState = snap.lb || null;
+    roundState = snap.rd || null;
+    powerState = new Map((snap.pw || []).map(([id, type, left]) => [id, { type, left }]));
 
     const pos = new Map();
     for (const [id, x, y, vx, vy, og, ice, cp, ack, meters, stun, atkCd, face, inv] of snap.p) {
@@ -817,6 +983,19 @@
   socket.on('fx', (ev) => {
     if (ev.type === 'hit') window.ClimbAudio.sfx('hit');
     else if (ev.type === 'stomp') window.ClimbAudio.sfx('stomp');
+    else if (ev.type === 'quake') {
+      window.ClimbAudio.sfx('crash');
+      burst(ev.x, ev.y, 'dust', 16);
+      shake = Math.max(shake, 10);
+    }
+    else if (ev.type === 'combo') {
+      window.ClimbAudio.sfx('combo', ev.n);
+      burst(ev.x, ev.y, 'dust', 10 + ev.n * 2);
+      if (ev.by === myId) {
+        shake = Math.max(shake, 6 + ev.n);
+        showBanner(`COMBO x${ev.n}!`, 1200);
+      }
+    }
     if (ev.type === 'shove') {
       if (ev.id === myId) return;               // il nostro fendente è già mostrato in locale
       spawnFx('slash', ev.x, ev.y, ev.face);
@@ -1566,6 +1745,8 @@
     const renderServerTime = clockOffset === null
       ? Date.now() - INTERP_DELAY
       : Date.now() - clockOffset - INTERP_DELAY;
+
+    drawWorldExtras(now);
 
     for (const [id, info] of roster) {
       if (id === myId) continue;

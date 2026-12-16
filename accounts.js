@@ -12,17 +12,33 @@ const path = require('path');
 const crypto = require('crypto');
 const { hasProfanity } = require('./profanity');
 
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const FILE = path.join(DATA_DIR, 'accounts.json');
+const SECRET_FILE = path.join(DATA_DIR, 'session.key');
 const NAME_RE = /^[A-Za-z0-9_]{3,14}$/;
 const PASS_MIN = 6;
 const PASS_MAX = 72;
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-if (!process.env.SESSION_SECRET) {
-  console.warn('SESSION_SECRET non impostata: le sessioni si azzereranno ad ogni riavvio.');
+// Chiave di firma delle sessioni: da variabile d'ambiente, altrimenti salvata in data/session.key
+// così le sessioni sopravvivono ai riavvii del server.
+function loadSecret() {
+  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
+  try {
+    return fs.readFileSync(SECRET_FILE, 'utf8').trim();
+  } catch {
+    const secret = crypto.randomBytes(32).toString('hex');
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(SECRET_FILE, secret, { mode: 0o600 });
+    } catch (err) {
+      console.warn('Impossibile salvare la chiave di sessione:', err.message);
+    }
+    return secret;
+  }
 }
+const SESSION_SECRET = loadSecret();
+console.log(`Dati account in: ${DATA_DIR}`);
 
 let accounts = {};   // id -> account
 let byName = {};     // username minuscolo -> id
@@ -52,13 +68,20 @@ function flush() {
   fs.renameSync(tmp, FILE);
 }
 
+// Registrazioni, password e oggetti: scritti subito su disco
 function markDirty() {
+  dirty = true;
+  try { flush(); } catch (err) { console.error('Salvataggio account fallito:', err); }
+}
+
+// Progressi che cambiano spesso (altezza a ogni metro): raggruppati, scritti dopo 5 secondi
+function markDirtySoon() {
   dirty = true;
   if (!saveTimer) {
     saveTimer = setTimeout(() => {
       saveTimer = null;
       try { flush(); } catch (err) { console.error('Salvataggio account fallito:', err); }
-    }, 2000);
+    }, 5000);
   }
 }
 
@@ -138,12 +161,12 @@ function updateStats(account, patch) {
       changed = true;
     }
   }
-  if (changed) markDirty();
+  if (changed) markDirtySoon();
 }
 
 function addStat(account, key, n) {
   account[key] = (account[key] || 0) + n;
-  markDirty();
+  markDirtySoon();
 }
 
 function setCos(account, cos) {

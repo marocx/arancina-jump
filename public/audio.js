@@ -93,11 +93,15 @@
     warn: () => [0, 0.25, 0.5].forEach((w) => tone('square', 880, 660, 0.18, 0.16, w)),
     crash: () => { noise(0.9, 0.5, 60); tone('triangle', 80, 30, 0.9, 0.35); },
     click: () => tone('square', 1200, 900, 0.04, 0.1),
+    combo: (n = 2) => {
+      const base = 392 * Math.pow(2, Math.min(n, 8) / 12 * 2);
+      [0, 4, 7].forEach((semi, i) => tone('square', base * Math.pow(2, semi / 12), 0, 0.09, 0.13, i * 0.05));
+    },
   };
 
-  function sfx(name) {
+  function sfx(name, arg) {
     if (!unlocked || !soundOn() || !SFX[name]) return;
-    SFX[name]();
+    SFX[name](arg);
   }
 
   /* ─── Musica: sequencer chiptune in La minore con tempo regolabile ─── */
